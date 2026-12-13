@@ -12,27 +12,99 @@ permissions:
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
 
-      - name: Grant execute permission
-        run: chmod +x gradlew
+      - name: Find or extract Android project
+        shell: bash
+        run: |
+          set -e
 
-      - name: Build APK
-        run: ./gradlew assembleDebug
+          PROJECT_DIR=""
 
-      - name: Upload APK
+          # First check whether the project is already extracted.
+          WRAPPER=$(find . -type f -name gradlew \
+            -not -path './.git/*' -print -quit)
+
+          # If not found, extract the uploaded ZIP.
+          if [ -z "$WRAPPER" ]; then
+            ZIP_FILE=$(find . -maxdepth 3 -type f \
+              -iname "*.zip" -print -quit)
+
+            if [ -z "$ZIP_FILE" ]; then
+              echo "ERROR: No gradlew file or project ZIP found."
+              exit 1
+            fi
+
+            mkdir -p extracted_project
+            unzip -q "$ZIP_FILE" -d extracted_project
+
+            WRAPPER=$(find extracted_project -type f \
+              -name gradlew -print -quit)
+          fi
+
+          if [ -z "$WRAPPER" ]; then
+            echo "ERROR: gradlew was not found inside the project."
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$WRAPPER")
+          PROJECT_DIR=$(realpath "$PROJECT_DIR")
+
+          if [ ! -f "$PROJECT_DIR/settings.gradle" ] && \
+             [ ! -f "$PROJECT_DIR/settings.gradle.kts" ]; then
+            echo "ERROR: Gradle settings file is missing."
+            exit 1
+          fi
+
+          if [ ! -d "$PROJECT_DIR/app" ]; then
+            echo "ERROR: Android app folder is missing."
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Android project found:"
+          echo "$PROJECT_DIR"
+
+      - name: Grant Gradle permission
+        run: chmod +x "$PROJECT_DIR/gradlew"
+
+      - name: Build Debug APK
+        working-directory: .
+        run: |
+          cd "$PROJECT_DIR"
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Check APK output
+        run: |
+          APK=$(find "$PROJECT_DIR/app/build/outputs/apk/debug" \
+            -type f -name "*.apk" -print -quit)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK was not generated."
+            exit 1
+          fi
+
+          echo "APK generated successfully:"
+          ls -lh "$APK"
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: RuzgarBot-APK
-          path: app/build/outputs/apk/debug/*.apk
+          name: RuzgarBot-v12-APK
+          path: "**/app/build/outputs/apk/debug/*.apk"
+          if-no-files-found: error
+          retention-days: 14
           
