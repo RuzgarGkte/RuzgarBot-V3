@@ -4,6 +4,8 @@ name: Build RuzgarBot APK
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -36,26 +38,54 @@ jobs:
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      - name: Set up Gradle 8.9
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
+      - name: Extract Android project ZIP
+        shell: bash
+        run: |
+          set -e
+
+          ZIP_FILE="ruzgar_v12.zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: ruzgar_v12.zip not found!"
+            exit 1
+          fi
+
+          mkdir -p extracted
+          unzip -o "$ZIP_FILE" -d extracted
+
+          echo "ZIP extracted successfully."
 
       - name: Find Android project
         id: project
         shell: bash
         run: |
-          PROJECT_FILE=$(find . -type f \
+          set -e
+
+          PROJECT_FILE=$(find extracted -type f \
             \( -name "settings.gradle" -o -name "settings.gradle.kts" \) \
-            -not -path "*/.gradle/*" -print -quit)
+            -print -quit)
 
           if [ -z "$PROJECT_FILE" ]; then
-            echo "ERROR: settings.gradle not found."
+            echo "ERROR: settings.gradle not found inside ZIP."
+            echo "ZIP contents:"
+            find extracted -maxdepth 4 -type f | head -100
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$PROJECT_FILE")
-          echo "Project directory: $PROJECT_DIR"
+
+          if [ ! -f "$PROJECT_DIR/app/build.gradle" ] && \
+             [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "ERROR: app/build.gradle not found."
+            exit 1
+          fi
+
+          echo "Project found: $PROJECT_DIR"
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
       - name: Build Debug APK
@@ -75,14 +105,14 @@ jobs:
             exit 1
           fi
 
-          echo "APK successfully generated:"
+          echo "APK generated successfully:"
           ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: RuzgarBot-Debug-APK
-          path: '**/build/outputs/apk/debug/*.apk'
+          path: extracted/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
           
