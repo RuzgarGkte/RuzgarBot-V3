@@ -12,102 +12,103 @@ permissions:
 
 jobs:
   build:
-    name: Build Android APK
+    name: Build RuzgarBot
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Find or extract Android project
+      - name: Find Android project
         shell: bash
         run: |
           set -e
 
-          WRAPPER=$(find . -type f -name gradlew \
+          SETTINGS=$(find . -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
             -not -path './.git/*' -print -quit)
 
-          if [ -z "$WRAPPER" ]; then
-            ZIP_FILE=$(find . -type f -iname "*.zip" \
+          if [ -z "$SETTINGS" ]; then
+            ZIP=$(find . -type f -iname "*.zip" \
               -not -path './.git/*' -print -quit)
 
-            if [ -z "$ZIP_FILE" ]; then
-              echo "ERROR: Android project ZIP not found."
+            if [ -z "$ZIP" ]; then
+              echo "ERROR: Project ZIP or settings.gradle missing."
               exit 1
             fi
 
             mkdir -p extracted_project
-            unzip -q "$ZIP_FILE" -d extracted_project
+            unzip -q "$ZIP" -d extracted_project
 
-            WRAPPER=$(find extracted_project -type f \
-              -name gradlew -print -quit)
+            SETTINGS=$(find extracted_project -type f \
+              \( -name settings.gradle -o -name settings.gradle.kts \) \
+              -print -quit)
           fi
 
-          if [ -z "$WRAPPER" ]; then
-            echo "ERROR: gradlew not found."
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: Android Gradle project not found."
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$WRAPPER")
+          PROJECT_DIR=$(dirname "$SETTINGS")
           PROJECT_DIR=$(realpath "$PROJECT_DIR")
 
-          if [ ! -f "$PROJECT_DIR/gradle/wrapper/gradle-wrapper.properties" ]; then
-            echo "ERROR: Gradle wrapper properties missing."
-            exit 1
-          fi
+          test -f "$PROJECT_DIR/build.gradle" -o \
+               -f "$PROJECT_DIR/build.gradle.kts"
 
-          if [ ! -f "$PROJECT_DIR/gradle/wrapper/gradle-wrapper.jar" ]; then
-            echo "ERROR: Gradle wrapper JAR missing."
-            exit 1
-          fi
-
-          if [ ! -d "$PROJECT_DIR/app" ]; then
-            echo "ERROR: Android app folder missing."
-            exit 1
-          fi
-
-          if [ ! -f "$PROJECT_DIR/settings.gradle" ] && \
-             [ ! -f "$PROJECT_DIR/settings.gradle.kts" ]; then
-            echo "ERROR: Gradle settings file missing."
-            exit 1
-          fi
+          test -d "$PROJECT_DIR/app"
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project found: $PROJECT_DIR"
+
+          echo "Project directory: $PROJECT_DIR"
 
       - name: Set up Java 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Grant Gradle permission
-        run: chmod +x "$PROJECT_DIR/gradlew"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager "platforms;android-35" \
+            "build-tools;35.0.0"
+          yes | sdkmanager --licenses || true
+
+      - name: Install Gradle 8.9
+        run: |
+          wget -q https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          unzip -q gradle-8.9-bin.zip -d "$HOME"
+          echo "$HOME/gradle-8.9/bin" >> "$GITHUB_PATH"
+
+      - name: Verify Gradle
+        run: gradle --version
 
       - name: Build Debug APK
-        shell: bash
+        working-directory: .
         run: |
           cd "$PROJECT_DIR"
-          ./gradlew assembleDebug --no-daemon
+          gradle assembleDebug --no-daemon
 
       - name: Verify APK
-        shell: bash
         run: |
           APK=$(find "$PROJECT_DIR/app/build/outputs/apk/debug" \
             -type f -name "*.apk" -print -quit)
 
           if [ -z "$APK" ]; then
-            echo "ERROR: APK was not generated."
+            echo "ERROR: APK not generated."
             exit 1
           fi
 
-          echo "APK successfully generated:"
+          echo "APK successfully generated!"
           ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: RuzgarBot-APK
+          name: RuzgarBot-v12-APK
           path: "**/app/build/outputs/apk/debug/*.apk"
           if-no-files-found: error
           retention-days: 14
