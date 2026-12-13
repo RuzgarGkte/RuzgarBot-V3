@@ -19,31 +19,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-          cache: gradle
-
       - name: Find or extract Android project
         shell: bash
         run: |
           set -e
 
-          PROJECT_DIR=""
-
-          # First check whether the project is already extracted.
           WRAPPER=$(find . -type f -name gradlew \
             -not -path './.git/*' -print -quit)
 
-          # If not found, extract the uploaded ZIP.
           if [ -z "$WRAPPER" ]; then
-            ZIP_FILE=$(find . -maxdepth 3 -type f \
-              -iname "*.zip" -print -quit)
+            ZIP_FILE=$(find . -type f -iname "*.zip" \
+              -not -path './.git/*' -print -quit)
 
             if [ -z "$ZIP_FILE" ]; then
-              echo "ERROR: No gradlew file or project ZIP found."
+              echo "ERROR: Android project ZIP not found."
               exit 1
             fi
 
@@ -55,39 +44,54 @@ jobs:
           fi
 
           if [ -z "$WRAPPER" ]; then
-            echo "ERROR: gradlew was not found inside the project."
+            echo "ERROR: gradlew not found."
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$WRAPPER")
           PROJECT_DIR=$(realpath "$PROJECT_DIR")
 
-          if [ ! -f "$PROJECT_DIR/settings.gradle" ] && \
-             [ ! -f "$PROJECT_DIR/settings.gradle.kts" ]; then
-            echo "ERROR: Gradle settings file is missing."
+          if [ ! -f "$PROJECT_DIR/gradle/wrapper/gradle-wrapper.properties" ]; then
+            echo "ERROR: Gradle wrapper properties missing."
+            exit 1
+          fi
+
+          if [ ! -f "$PROJECT_DIR/gradle/wrapper/gradle-wrapper.jar" ]; then
+            echo "ERROR: Gradle wrapper JAR missing."
             exit 1
           fi
 
           if [ ! -d "$PROJECT_DIR/app" ]; then
-            echo "ERROR: Android app folder is missing."
+            echo "ERROR: Android app folder missing."
+            exit 1
+          fi
+
+          if [ ! -f "$PROJECT_DIR/settings.gradle" ] && \
+             [ ! -f "$PROJECT_DIR/settings.gradle.kts" ]; then
+            echo "ERROR: Gradle settings file missing."
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project found: $PROJECT_DIR"
 
-          echo "Android project found:"
-          echo "$PROJECT_DIR"
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
 
       - name: Grant Gradle permission
         run: chmod +x "$PROJECT_DIR/gradlew"
 
       - name: Build Debug APK
-        working-directory: .
+        shell: bash
         run: |
           cd "$PROJECT_DIR"
           ./gradlew assembleDebug --no-daemon
 
-      - name: Check APK output
+      - name: Verify APK
+        shell: bash
         run: |
           APK=$(find "$PROJECT_DIR/app/build/outputs/apk/debug" \
             -type f -name "*.apk" -print -quit)
@@ -97,13 +101,13 @@ jobs:
             exit 1
           fi
 
-          echo "APK generated successfully:"
+          echo "APK successfully generated:"
           ls -lh "$APK"
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: RuzgarBot-v12-APK
+          name: RuzgarBot-APK
           path: "**/app/build/outputs/apk/debug/*.apk"
           if-no-files-found: error
           retention-days: 14
