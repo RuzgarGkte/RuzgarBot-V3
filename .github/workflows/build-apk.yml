@@ -26,7 +26,38 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Install SDK packages
+      # Proje dosyaları kökte değilse depodaki ZIP arşivlerini çıkar.
+      - name: Locate or extract Android project
+        id: project
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROJECT_DIR=""
+
+          if [[ -f "$GITHUB_WORKSPACE/settings.gradle" || -f "$GITHUB_WORKSPACE/settings.gradle.kts" ]]; then
+            PROJECT_DIR="$GITHUB_WORKSPACE"
+          else
+            mkdir -p "$GITHUB_WORKSPACE/.ruzgarbot-extracted"
+            while IFS= read -r -d '' archive; do
+              echo "Extracting: $archive"
+              unzip -oq "$archive" -d "$GITHUB_WORKSPACE/.ruzgarbot-extracted"
+            done < <(find "$GITHUB_WORKSPACE" -maxdepth 3 -type f -iname '*.zip' ! -path '*/.git/*' -print0)
+
+            PROJECT_FILE="$(find "$GITHUB_WORKSPACE/.ruzgarbot-extracted" -maxdepth 7 -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
+            if [[ -z "$PROJECT_FILE" ]]; then
+              echo "ERROR: settings.gradle(.kts) bulunamadı. Proje ZIP'ini depoya yükleyin veya proje dosyalarını kök dizine çıkarın."
+              echo "Repository files:"
+              find "$GITHUB_WORKSPACE" -maxdepth 4 -type f | sort | head -200
+              exit 1
+            fi
+            PROJECT_DIR="$(dirname "$PROJECT_FILE")"
+          fi
+
+          RELATIVE_DIR="$(realpath --relative-to="$GITHUB_WORKSPACE" "$PROJECT_DIR")"
+          echo "dir=$RELATIVE_DIR" >> "$GITHUB_OUTPUT"
+          echo "Android project directory: $PROJECT_DIR"
+
+      - name: Install Android SDK packages
         run: |
           yes | sdkmanager --licenses
           sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
@@ -37,20 +68,23 @@ jobs:
           gradle-version: "8.9"
 
       - name: Verify project files
+        working-directory: ${{ steps.project.outputs.dir }}
         run: |
-          test -f settings.gradle
-          test -f build.gradle
-          test -f app/build.gradle
+          set -e
+          test -f settings.gradle -o -f settings.gradle.kts
+          test -f build.gradle -o -f build.gradle.kts
+          test -f app/build.gradle -o -f app/build.gradle.kts
           test -f app/src/main/AndroidManifest.xml
           test -f app/src/main/assets/index.html
 
       - name: Build debug APK
+        working-directory: ${{ steps.project.outputs.dir }}
         run: gradle --no-daemon --stacktrace assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: RuzgarBot-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
